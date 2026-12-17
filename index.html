@@ -143,6 +143,20 @@ textarea{width:100%;resize:vertical;line-height:1.5}
 .wcal td:hover .addnote,.wcal .wz:hover .addnote,.addnote:focus-visible{opacity:1}
 .noteed{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;background:var(--surface);border:1px solid var(--accent);border-radius:8px;padding:10px 12px}
 .noteed>b{width:100%}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:60;display:flex;align-items:flex-start;justify-content:center;padding:56px 16px;overflow:auto}
+.modal{background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:16px 18px;width:min(560px,100%);display:flex;flex-direction:column;gap:12px;box-shadow:0 12px 32px rgba(0,0,0,.25)}
+.modal h3{margin:0;font-size:1.02rem;line-height:1.4}
+.modal .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.modal .btnrow{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.modal .btnrow .left{margin-right:auto;display:flex;gap:8px;flex-wrap:wrap}
+.modal .chk{flex-direction:row;align-items:center;gap:6px}
+.mlist{display:flex;flex-wrap:wrap;gap:6px}
+.mlist .btn{padding:4px 10px}
+.chip.done{opacity:.62}
+.chip .dmark{font-weight:700;margin-right:3px}
+.chip .dnote{font-weight:400}
+.chip.mergeok{outline:2px dashed var(--accent);outline-offset:2px}
+@media print{.modal-bg{display:none}}
 .tokenbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--surface-2);border:1px solid var(--warn);border-radius:8px;padding:10px 12px;margin-top:10px;font-size:.86rem}
 .tokenbar .field input{width:100%}
 .tokenbar .field{min-width:160px}
@@ -339,7 +353,7 @@ function schedule(cal){
   var G='分組挑戰', ov0=cal.overrides||{}, joins=[], used2={}, merged=[];
   for(var round=0; round<6; round++){
     var cur=missingCount(S); if(!cur) break;
-    var idx=[]; (cal.units||[]).forEach(function(u,i){ if(stepsOf(u).indexOf(G)>=0 && ov0[i+':'+G]==null && !used2[i] && !(u.joinNext||[]).length) idx.push(i); });
+    var idx=[]; (cal.units||[]).forEach(function(u,i){ if(stepsOf(u).indexOf(G)>=0 && ov0[i+':'+G]==null && !used2[i] && !(u.joinNext||[]).length && !(cal.joins||[]).some(function(g){return g&&g.s===G&&(g.u||[]).indexOf(i)>=0;})) idx.push(i); });
     var best=null;
     for(var a=0;a+1<idx.length;a++){
       var i=idx[a], j=idx[a+1];
@@ -367,6 +381,7 @@ function scheduleCore(cal){
   hols.forEach(function(h){for(var d=h.start;d<=h.end;d=add(d,1)) hol[d]=h.name||'放假';});
   res.hol=hol;
   var fx=parseFixed(cal.fixed,cal.start); res.weekly=fx.weekly;
+  (cal.lessons||[]).forEach(function(l){ if(l&&isDate(l.date)&&l.name) fx.dated.push({date:l.date,name:l.name,w:l.w!=null?+l.w:1,id:l.id}); });
   var first=monday(cal.start), sessions=[], cap={};
   for(var d=first; d<cal.examStart; d=add(d,1)){
     if(days.indexOf(dow(d))>=0 && !hol[d]){sessions.push(d);cap[d]=1;}
@@ -379,12 +394,16 @@ function scheduleCore(cal){
   // usage per (date, step): the same step on the same day for several units is one merged class
   // 每個「節次單位」只佔一次節數：一般是單元自己；設定為一起上的活動（joinNext／自動合併）共用一個單位
   var used={}, has={};
-  var U0=cal.units||[], joinWith={};
-  var addJoin=function(i,j,s5){ if(i==null||j==null||!U0[i]||!U0[j]) return; if(stepsOf(U0[i]).indexOf(s5)<0||stepsOf(U0[j]).indexOf(s5)<0) return; (joinWith[i]=joinWith[i]||{})[s5]=j; (joinWith[j]=joinWith[j]||{})[s5]=i; };
+  // 一起上的活動：同一個活動名稱的單元可以組成一組（相鄰單元的 joinNext、週曆上拖曳合併的 joins、自動合併）
+  var U0=cal.units||[], gpar={};
+  var gfind=function(s5,i){ var m=gpar[s5]||{}; while(m[i]!=null&&m[i]!==i) i=m[i]; return i; };
+  var addJoin=function(i,j,s5){ if(i==null||j==null||i===j||!U0[i]||!U0[j]) return; if(stepsOf(U0[i]).indexOf(s5)<0||stepsOf(U0[j]).indexOf(s5)<0) return; var m=gpar[s5]=gpar[s5]||{}; var a=gfind(s5,i), b=gfind(s5,j); if(a===b) return; if(a<b) m[b]=a; else m[a]=b; };
   U0.forEach(function(u,i){ (u.joinNext||[]).forEach(function(s5){ addJoin(i,i+1,s5); }); });
+  (cal.joins||[]).forEach(function(g){ var us=(g&&g.u)||[]; for(var q=1;q<us.length;q++) addJoin(+us[0],+us[q],g.s); });
   (cal.__joins||[]).forEach(function(t){ addJoin(t[0],t[1],t[2]); });
-  res.joinWith=joinWith;
-  var grp=function(i,s){ var j=joinWith[i]&&joinWith[i][s]; return j!=null?('j'+Math.min(i,j)):('u'+i); };
+  var members=function(i,s5){ if(!gpar[s5]) return [i]; var r0=gfind(s5,i), out=[]; U0.forEach(function(_,k){ if(gfind(s5,k)===r0) out.push(k); }); return out; };
+  res.members=members;
+  var grp=function(i,s){ var ms=members(i,s); return ms.length>1?('j'+Math.min.apply(null,ms)):('u'+i); };
   res.grp=grp;
   var take=function(date,step,w,g){var k=date+'|'+step+'|'+(g||''); has[date+'|'+step]=1; if(used[k]) return; used[k]=1; if(cap[date]!=null) cap[date]-=w; res.load[date]=(res.load[date]||0)+w;};
   var fits=function(date,step,w,g){ return !used[date+'|'+step+'|'+(g||'')] && cap[date]+1e-9>=w; };
@@ -434,16 +453,17 @@ function scheduleCore(cal){
       if(s1==='訂正' && has[d+'|競賽之盾']) return false;
       if(s1==='競賽之盾' && has[d+'|訂正']) return false;
       var k1=d+'|'+s1;
-      // 與相鄰單元一起上的活動：兩個單元都輪到這個活動時才一起排
-      var pj=joinWith[r.i]&&joinWith[r.i][s1];
-      if(pj!=null && !isDate(ov[pj+':'+s1])){
-        var p=recs[pj];
-        if(!p||!p.prev||p.steps[p.next]!==s1||did[p.i]||!(d>p.prev)) return false;
-        if(s1==='競賽之盾' && !shieldReady(p,d)) return false;
+      // 一起上的活動：同組的單元都輪到這個活動時才一起排
+      var others=members(r.i,s1).filter(function(k){ return k!==r.i && !isDate(ov[k+':'+s1]); });
+      if(others.length){
+        var ps=others.map(function(k){return recs[k];});
+        for(var q=0;q<ps.length;q++){ var p=ps[q];
+          if(!p||!p.prev||p.steps[p.next]!==s1||did[p.i]||!(d>p.prev)) return false;
+          if(s1==='競賽之盾' && !shieldReady(p,d)) return false; }
         var gj=grp(r.i,s1);
         if(!fits(d,s1,W(s1),gj)) return false;
         take(d,s1,W(s1),gj);
-        [r,p].forEach(function(x){ x.dates[s1]=d; x.prev=d; x.next++; did[x.i]=1; });
+        [r].concat(ps).forEach(function(x){ x.dates[s1]=d; x.prev=d; x.next++; did[x.i]=1; });
         return true;
       }
       var g1=grp(r.i,s1);
@@ -504,12 +524,24 @@ function scheduleCore(cal){
       var ev={date:dd,kind:'due',unit:u,codes:[r.code],keys:ks,text:r.code+' 截止：'+nm}; merged[k]=ev; E.push(ev); });
   });
   if(kickDate) E.push({date:kickDate,kind:'fixed',keys:['kickoff'],text:kickName});
-  fx.dated.forEach(function(f){E.push({date:f.date,kind:'fixed',text:f.name});});
+  fx.dated.forEach(function(f){E.push({date:f.date,kind:'fixed',text:f.name,keys:[f.id?'lesson:'+f.id:'fixedtxt:'+f.date+':'+f.name]});});
   E.push({date:boss,kind:'boss',keys:['boss'],text:'魔王挑戰'});
   for(var x=cal.examStart;x<=examEnd;x=add(x,1)) E.push({date:x,kind:'exam',text:(cal.examName||'段考')});
   hols.forEach(function(h){for(var d2=h.start;d2<=h.end;d2=add(d2,1)) E.push({date:d2,kind:'holiday',text:h.name||'放假'});});
-  parseLines(cal.extras,cal.start).forEach(function(h){E.push({date:h.start,end:h.end!==h.start?h.end:undefined,kind:'custom',text:h.name||'作業'});});
-  (cal.notes||[]).forEach(function(n){ if(n&&isDate(n.date)&&n.text) E.push({date:n.date,kind:'note',who:n.who==='student'?'student':'teacher',noteId:n.id,keys:['note:'+n.id],text:n.text}); });
+  String(cal.extras||'').split('\n').forEach(function(line,n){ var ps=parseLines(line.trim(),cal.start); if(!ps.length) return; var h=ps[0]; E.push({date:h.start,end:h.end!==h.start?h.end:undefined,kind:'custom',keys:['extratxt:'+n],text:h.name||'作業'}); });
+  (cal.notes||[]).forEach(function(n){ if(!(n&&isDate(n.date)&&n.text)) return;
+    if(n.who==='mark') E.push({date:n.date,end:isDate(n.end)&&n.end>n.date?n.end:undefined,kind:'custom',noteId:n.id,keys:['note:'+n.id],text:n.text});
+    else E.push({date:n.date,kind:'note',who:n.who==='student'?'student':'teacher',noteId:n.id,keys:['note:'+n.id],text:n.text}); });
+  // 重複標記：例如雙數週四「第八節」；放假日不顯示，可單獨取消某一天或改那天的內容
+  (cal.recur||[]).forEach(function(rc){ if(!rc||!rc.text) return; var alt=kvObj(rc.alt), skip=rc.skip||[];
+    for(var d3=first; d3<=examEnd; d3=add(d3,1)){
+      if(dow(d3)!==+rc.dow||hol[d3]||skip.indexOf(d3)>=0) continue;
+      var wn=isDate(cal.semStart)?Math.floor(diff(monday(cal.semStart),monday(d3))/7)+1:Math.floor(diff(first,d3)/7)+1;
+      if(rc.every==='even'&&wn%2) continue; if(rc.every==='odd'&&!(wn%2)) continue;
+      E.push({date:d3,kind:'custom',recur:rc.id,keys:['recur:'+rc.id+':'+d3],text:alt[d3]||rc.text}); } });
+  // 已完成（可附實際狀況）
+  var doneMap={}; (cal.done||[]).forEach(function(x){ if(x&&x.k) doneMap[x.k]=x.note==null?'':String(x.note); });
+  E.forEach(function(e){ if(e.keys&&e.keys.length&&e.keys.every(function(k){return doneMap[k]!=null;})){ e.done=true; var ns=e.keys.map(function(k){return doneMap[k];}).filter(Boolean); if(ns.length) e.doneNote=ns[0]; } });
   var order={holiday:0,exam:1,boss:2,class:3,fixed:4,submit:5,write:6,open:7,custom:8,due:9,note:10};
   E.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:(order[a.kind]-order[b.kind])||((a.unit||0)-(b.unit||0));});
   var from=first; res.units.forEach(function(r){if(r.write&&r.write.start<from) from=r.write.start;});
@@ -629,7 +661,7 @@ function view(tab,cal,S){
   if(tab==='adjust') return viewAdjust(cal,S);
   if(tab==='week'){
     st.dragOn=st.teacher&&st.mode==='app';
-    var out='<div class="stack">'+(st.dragOn?noteEditor(cal):'')+(st.dragOn?'<div class="dragbar"><span>按日期旁的 <b>＋</b> 可新增不佔課的準備事項；點準備事項可修改或刪除。把<b>課堂活動、預習繳交、截止日、求職活動、魔王挑戰或準備事項</b>拖到其他日期即可調整，後面的進度會自動重排。手機上可以點一下事件、再點目標日期。有圓點的是手動調整過的事件，可到「排程微調」還原。</span><button class="btn" id="undoMove"'+(st.undo&&st.undo.length?'':' disabled')+'>復原上一步</button></div>':'')+warnBox(S)+legend()+'<div class="scroll">'+weekTable(cal,S,null)+'</div></div>';
+    var out='<div class="stack">'+(st.dragOn?editorHTML(cal,S):'')+(st.dragOn?'<div class="dragbar"><span><b>點任何事件</b>可以改名稱、改日期、標記已完成或刪除；按日期旁的 <b>＋</b> 可新增課堂活動（佔一節）、不佔課的標記（例如第八節，也可設成每雙數週重複）或準備事項。把活動<b>拖到其他日期</b>可改期，後面的進度會自動重排；<b>拖到另一個單元的同名活動上</b>，兩個單元就合併成同一節。有圓點的是手動調整過的事件。</span><button class="btn" id="undoMove"'+(st.undo&&st.undo.length?'':' disabled')+'>復原上一步</button></div>':'')+warnBox(S)+legend()+'<div class="scroll">'+weekTable(cal,S,null)+'</div></div>';
     st.dragOn=false; return out;
   }
   if(tab==='gantt') return '<div class="stack">'+ganttLegend()+'<div class="scroll">'+gantt(cal,S,false)+'</div></div>';
@@ -669,6 +701,8 @@ function viewSetup(cal,S){
   h+='<label class="field"><span>放假日（一行一筆；可寫 9/25 中秋節、10/9~10/10 國慶連假）</span><textarea id="f_holidays" data-k="holidays" rows="4" placeholder="9/25 中秋節">'+esc(cal.holidays)+'</textarea></label>';
   h+='<label class="field"><span>固定課（佔一節，自動排程會避開）：9/11 顯微鏡操作；與其他活動同節加「（併）」；每週五 科學探究 只做標示</span><textarea id="f_fixed" data-k="fixed" rows="3" placeholder="9/11 顯微鏡操作&#10;每週五 科學探究">'+esc(cal.fixed||'')+'</textarea></label>';
   h+='<label class="field"><span>其他作業／行程（不佔課，例如 9/10 紀錄本 p.5-7）</span><textarea id="f_extras" data-k="extras" rows="3">'+esc(cal.extras||'')+'</textarea></label>';
+  var nL=(cal.lessons||[]).length, nM=(cal.notes||[]).filter(function(n){return n&&n.who==='mark';}).length, nR=(cal.recur||[]).length;
+  if(nL||nM||nR) h+='<p class="small muted" style="margin:-4px 0 0">另外還有在週曆上新增的 '+[nL?nL+' 個課堂活動':'',nM?nM+' 個標記':'',nR?nR+' 個重複標記':''].filter(Boolean).join('、')+'，請到「週曆」點選修改。</p>';
   h+='<details><summary class="small">進階：每項活動佔幾節、線上平台截止規則</summary><div class="stack" style="margin-top:10px">';
   h+='<div class="row"><label class="field"><span>新單元預習繳交的節奏</span><select id="f_cadence" data-k="cadence">'+[['week','每週一個新單元'],['2','每 2 節課一個新單元'],['3','每 3 節課一個新單元'],['4','每 4 節課一個新單元']].map(function(o){return '<option value="'+o[0]+'"'+(String(cal.cadence||'week')===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label>'
     +'<label class="field" style="flex-direction:row;align-items:center;gap:6px;padding-bottom:6px"><input type="checkbox" id="f_mergeGroup"'+(cal.mergeGroup===false?'':' checked')+'><span>節數不夠時，分組挑戰可跨章節合併</span></label>'
@@ -730,11 +764,15 @@ function chip(e){
   if(st.dragOn&&e.keys&&e.keys.length){
     var ov=(cur()&&cur().overrides)||{}, pin=e.keys.some(function(k){return ov[k]!=null;});
     var pk=st.pick&&st.pick.join('|')===e.keys.join('|');
-    return '<span class="'+cls+' drag'+(pin?' pinned':'')+(pk?' picked':'')+'" draggable="true" tabindex="0" role="button" data-keys="'+esc(e.keys.join('|'))+'" title="拖曳到其他日期，或點一下再點目標日期'+(pin?'（已手動調整）':'')+'">'+chipInner(e)+'</span>';
+    return '<span class="'+cls+' drag'+(pin?' pinned':'')+(pk?' picked':'')+(e.done?' done':'')+'" draggable="true" tabindex="0" role="button" data-keys="'+esc(e.keys.join('|'))+'"'+(e.kind==='class'?' data-step="'+esc(e.step)+'"':'')+' title="點一下可修改；拖曳到其他日期可改期'+(e.kind==='class'?'，拖到另一個單元的同名活動上可合併成一節':'')+(pin?'（已手動調整）':'')+'">'+chipInner(e)+'</span>';
   }
-  return '<span class="'+cls+'">'+chipInner(e)+'</span>';
+  return '<span class="'+cls+(e.done?' done':'')+'">'+chipInner(e)+'</span>';
 }
 function chipInner(e){
+  var pre=e.done?'<span class="dmark" title="已完成">✓</span>':'', post=(e.done&&e.doneNote)?'<span class="dnote">（'+esc(e.doneNote)+'）</span>':'';
+  return pre+chipInner0(e)+post;
+}
+function chipInner0(e){
   var t=e.text;
   if(e.kind==='note') return '<span class="tag ntag'+(e.who==='student'?' stu':'')+'">'+(e.who==='student'?'學生帶':'老師備')+'</span>'+esc(t);
   if(e.kind==='open') return '<span class="tag '+uc(e.unit)+'">開放</span>'+esc(st.mode==='print'?t.replace(/（(\d+\/\d+) 截止）/g,'→$1').replace(/；/g,'、'):t);
@@ -775,7 +813,7 @@ function weekTable(cal,S,weeks){
   return h+'</tbody></table>';
 }
 var CLASSK={class:1,fixed:1,boss:1,exam:1};
-function addBtn(d){ return st.dragOn?'<button class="addnote" data-addnote="'+d+'" title="新增準備事項" aria-label="在 '+md(d)+' 新增準備事項">＋</button>':''; }
+function addBtn(d){ return st.dragOn?'<button class="addnote" data-addnote="'+d+'" title="新增課堂活動、標記或準備事項" aria-label="在 '+md(d)+' 新增">＋</button>':''; }
 function cellBody(evs,d){
   evs=evs.filter(function(e){return e.kind!=='holiday'&&!(e.kind==='write'&&e.date!==d);});
   var a=evs.filter(function(e){return CLASSK[e.kind];}), b=evs.filter(function(e){return !CLASSK[e.kind]&&e.kind!=='note';}), c=evs.filter(function(e){return e.kind==='note';});
@@ -934,65 +972,296 @@ async function saveFile(name,data,mime){
   try{var b=new Blob([data],{type:mime||'text/plain'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500);}
   catch(e){toast('下載失敗');}
 }
-function exportCal(){var c=clone(cur()); c.notes=(c.notes||[]).filter(function(n){return n.who==='student';}); return c;}
+function exportCal(){var c=clone(cur()); c.notes=(c.notes||[]).filter(function(n){return n.who==='student'||n.who==='mark';}); return c;}
 
 /* ---------- 準備事項（不佔課） ---------- */
-function pushUndo(cal){ st.undo=(st.undo||[]).concat([JSON.stringify({o:cal.overrides||{},n:cal.notes||[]})]).slice(-30); }
-function noteEditor(cal){
-  var e=st.noteEd; if(!e) return '';
-  return '<form class="noteed" id="noteForm"><b>'+(e.id?'修改準備事項':'新增準備事項')+'</b>'
-    +'<label class="field"><span>日期</span><input type="date" id="ne_date" value="'+esc(e.date)+'"></label>'
-    +'<label class="field grow"><span>內容（例如：帶色鉛筆、準備顯微鏡與玻片）</span><input type="text" id="ne_text" value="'+esc(e.text)+'" maxlength="60"></label>'
-    +'<label class="field"><span>誰要準備</span><select id="ne_who"><option value="student"'+(e.who==='student'?' selected':'')+'>學生帶（學生端看得到）</option><option value="teacher"'+(e.who!=='student'?' selected':'')+'>老師備（只有老師看得到）</option></select></label>'
-    +'<div class="row"><button class="btn primary" type="submit">'+(e.id?'更新':'新增')+'</button>'+(e.id?'<button class="btn danger" type="button" id="ne_del">刪除</button>':'')+'<button class="btn" type="button" id="ne_cancel">取消</button></div></form>';
+/* ---------- 週曆上的直接編輯（老師） ---------- */
+var EDF=['overrides','notes','lessons','recur','done','joins','units','fixed','extras','mergeGroup','kickoff'];
+var STEPFIX={'訂正':1,'競賽之盾':1};
+function pushUndo(cal){ var o={}; EDF.forEach(function(k){ o[k]=cal[k]===undefined?null:clone(cal[k]); }); st.undo=(st.undo||[]).concat([JSON.stringify(o)]).slice(-30); }
+function undoLast(cal){ if(!st.undo||!st.undo.length) return; var x=JSON.parse(st.undo.pop()); EDF.forEach(function(k){ if(x[k]==null) delete cal[k]; else cal[k]=x[k]; }); st.pick=null; st.ed=null; render(); toast('已復原'); }
+function newId(){ return 'n'+Date.now().toString(36)+Math.random().toString(36).slice(2,5); }
+function findEv(S,keys){ var j=(keys||[]).join('|'); return (S.events||[]).find(function(e){return e.keys&&e.keys.join('|')===j;}); }
+function findNote(cal,k){ return (cal.notes||[]).find(function(x){return 'note:'+x.id===k;}); }
+function findLesson(cal,k){ return (cal.lessons||[]).find(function(x){return 'lesson:'+x.id===k;}); }
+function findRecur(cal,id){ return (cal.recur||[]).find(function(x){return x.id===id;}); }
+function stepUnits(keys){ var s=null, us=[]; for(var i=0;i<(keys||[]).length;i++){ var m=String(keys[i]).match(/^(\d+):(.+)$/); if(!m||/^on\d+$/.test(m[2])||m[2]==='預習') return null; if(s!=null&&s!==m[2]) return null; s=m[2]; us.push(+m[1]); } return s?{s:s,us:us}:null; }
+// 設定頁文字框裡的固定課／其他行程，第一次在週曆上修改時轉成可以點選的項目
+function migrateText(cal){
+  var map={}, keep=[];
+  String(cal.fixed||'').split('\n').forEach(function(line){
+    var t=line.trim(); if(!t) return;
+    if(/^每?週[一二三四五六日]\s+/.test(t)){ keep.push(line); return; }
+    var ps=parseLines(t,cal.start); if(!ps.length){ keep.push(line); return; }
+    var h=ps[0], share=/[（(]併[）)]/.test(h.name), half=/[（(]半節[）)]/.test(h.name);
+    var name=h.name.replace(/[（(](併|半節)[）)]/g,'').trim()||'課堂活動';
+    cal.lessons=cal.lessons||[];
+    for(var d=h.start; d<=h.end; d=add(d,1)){ var id=newId(); cal.lessons.push({id:id,date:d,name:name,w:share?0:half?0.5:1}); map['fixedtxt:'+d+':'+name]='lesson:'+id; }
+  });
+  cal.fixed=keep.join('\n');
+  var ex=[];
+  String(cal.extras||'').split('\n').forEach(function(line,n){
+    var t=line.trim(); if(!t) return;
+    var ps=parseLines(t,cal.start); if(!ps.length){ ex.push(line); return; }
+    var h=ps[0], id=newId(), note={id:id,date:h.start,text:h.name||'作業',who:'mark'}; if(h.end!==h.start) note.end=h.end;
+    cal.notes=(cal.notes||[]).concat([note]); map['extratxt:'+n]='note:'+id;
+  });
+  cal.extras=ex.join('\n');
+  return map;
 }
-function bindNoteEditor(cal){
-  var f=$('noteForm'); if(!f) return;
-  f.addEventListener('submit',function(ev){ ev.preventDefault();
-    var d=$('ne_date').value, t=$('ne_text').value.trim(), w=$('ne_who').value;
-    if(!isDate(d)||!t){ toast('請填日期和內容'); return; }
-    pushUndo(cal); cal.notes=(cal.notes||[]).slice();
-    if(st.noteEd.id){ var n=cal.notes.find(function(x){return x.id===st.noteEd.id;}); if(n){ n.date=d; n.text=t; n.who=w; } }
-    else cal.notes.push({id:'n'+Date.now().toString(36),date:d,text:t,who:w});
-    st.noteEd=null; render(); toast('已加到 '+mdw(d)+'，記得按「儲存並發布」'); });
-  var del=$('ne_del'); if(del) del.onclick=function(){ pushUndo(cal); cal.notes=(cal.notes||[]).filter(function(x){return x.id!==st.noteEd.id;}); st.noteEd=null; render(); toast('已刪除'); };
-  var c=$('ne_cancel'); if(c) c.onclick=function(){ st.noteEd=null; render(); };
-}
-
-/* ---------- drag to reschedule (week calendar, teacher) ---------- */
-function moveTo(cal,keys,date){
-  if(!keys||!keys.length||!isDate(date)) return;
+function resolveKeys(cal,keys){ if(!(keys||[]).some(function(k){return /^(fixedtxt|extratxt):/.test(k);})) return keys; var m=migrateText(cal); return keys.map(function(k){return m[k]||k;}); }
+function moveKeys(cal,keys,date){
   cal.overrides=cal.overrides||{};
-  pushUndo(cal);
   keys.forEach(function(k){
-    if(k.indexOf('note:')===0){ var n=(cal.notes||[]).find(function(x){return 'note:'+x.id===k;}); if(n) n.date=date; }
+    if(k.indexOf('note:')===0){ var n=findNote(cal,k); if(n){ if(isDate(n.end)) n.end=add(date,diff(n.date,n.end)); n.date=date; } }
+    else if(k.indexOf('lesson:')===0){ var l=findLesson(cal,k); if(l) l.date=date; }
+    else if(k.indexOf('recur:')===0){ var p=k.split(':'), rc=findRecur(cal,p[1]); if(rc&&p[2]!==date){ rc.skip=(rc.skip||[]).concat([p[2]]); cal.notes=(cal.notes||[]).concat([{id:newId(),date:date,text:kvObj(rc.alt)[p[2]]||rc.text,who:'mark'}]); } }
     else cal.overrides[k]=date;
   });
-  st.pick=null;
-  render(); toast('已移到 '+mdw(date)+'，記得按「儲存並發布」');
 }
-function bindDrag(cal){
+function moveTo(cal,keys,date){
+  if(!keys||!keys.length||!isDate(date)) return;
+  pushUndo(cal); moveKeys(cal,resolveKeys(cal,keys),date);
+  st.pick=null; render(); toast('已移到 '+mdw(date)+'，記得按「儲存並發布」');
+}
+function setDone(cal,keys,on,note){ var d=(cal.done||[]).filter(function(x){return keys.indexOf(x.k)<0;}); if(on) keys.forEach(function(k){ d.push(note?{k:k,note:note}:{k:k}); }); cal.done=d; }
+function normJoins(cal){
+  var out=[];
+  (cal.joins||[]).forEach(function(g){ if(!g||!g.s||!g.u) return; var us=g.u.map(Number);
+    out=out.filter(function(h){ if(h.s===g.s&&h.u.some(function(i){return us.indexOf(i)>=0;})){ h.u.forEach(function(i){ if(us.indexOf(i)<0) us.push(i); }); return false; } return true; });
+    us.sort(function(a,b){return a-b;}); if(us.length>1) out.push({s:g.s,u:us}); });
+  cal.joins=out;
+}
+function unlinkUnit(cal,k,s){
+  var u=cal.units[k]; if(u&&u.joinNext) u.joinNext=u.joinNext.filter(function(x){return x!==s;});
+  var p=cal.units[k-1]; if(p&&p.joinNext) p.joinNext=p.joinNext.filter(function(x){return x!==s;});
+  cal.joins=(cal.joins||[]).map(function(g){ return g.s===s?{s:g.s,u:g.u.filter(function(i){return +i!==k;})}:g; });
+}
+// 把單元 k 從「一起上」的組別拿出來（其他單元仍維持一起上）
+function detach(cal,S,k,s){
+  var rest=(S.members?S.members(k,s):[k]).filter(function(i){return i!==k;});
+  unlinkUnit(cal,k,s);
+  if((S.autoJoins||[]).some(function(t){return t[2]===s&&(t[0]===k||t[1]===k);})){
+    cal.mergeGroup=false;
+    (S.autoJoins||[]).forEach(function(t){ if(t[0]!==k&&t[1]!==k) cal.joins.push({s:t[2],u:[t[0],t[1]]}); });
+  }
+  if(rest.length>1) cal.joins.push({s:s,u:rest});
+  normJoins(cal);
+}
+// 把 addUnits 的這個活動併到 targetUnits 那一節（日期＝date）；拖曳時整張卡片一起併，視窗裡按「＋單元」只併那個單元
+function joinTo(cal,S,s,targetUnits,addUnits,date,whole){
+  pushUndo(cal);
+  if(!whole) addUnits.forEach(function(k){ if(S.members&&S.members(k,s).length>1) detach(cal,S,k,s); });
+  var mem=[]; targetUnits.forEach(function(i){ (S.members?S.members(i,s):[i]).forEach(function(k){ if(mem.indexOf(k)<0) mem.push(k); }); });
+  addUnits.forEach(function(i){ (whole&&S.members?S.members(i,s):[i]).forEach(function(k){ if(mem.indexOf(k)<0) mem.push(k); }); });
+  cal.joins=(cal.joins||[]).concat([{s:s,u:mem}]); normJoins(cal);
+  cal.overrides=cal.overrides||{}; mem.forEach(function(i){ cal.overrides[i+':'+s]=date; });
+  return mem;
+}
+// 把單元 k 拆出來另排一節；排不下時先留在原來那天，方便再拖到別天
+function splitFrom(cal,S,k,s,date){
+  pushUndo(cal);
+  detach(cal,S,k,s);
+  cal.overrides=cal.overrides||{}; delete cal.overrides[k+':'+s];
+  var T=schedule(cal), r=(T.units||[]).find(function(x){return x.i===k;});
+  if(!r||!r.dates[s]) { cal.overrides[k+':'+s]=date; return false; }
+  return true;
+}
+function renameAct(cal,us,old,neu){
+  us.forEach(function(i){ var u=cal.units[i]; if(!u) return; var a=(u.acts||[]).slice(), k=a.indexOf(old); if(k<0) return;
+    if(a.indexOf(neu)>=0) a.splice(k,1); else a[k]=neu; u.acts=a;
+    var o=cal.overrides||{}; if(o[i+':'+old]!=null){ o[i+':'+neu]=o[i+':'+old]; delete o[i+':'+old]; }
+    if(u.joinNext) u.joinNext=u.joinNext.map(function(x){return x===old?neu:x;});
+    (cal.done||[]).forEach(function(x){ if(x.k===i+':'+old) x.k=i+':'+neu; }); });
+  (cal.joins||[]).forEach(function(g){ if(g.s===old&&g.u.every(function(i){return us.indexOf(+i)>=0;})) g.s=neu; });
+}
+function deleteAct(cal,us,s){
+  us.forEach(function(i){ var u=cal.units[i]; if(!u) return; u.acts=(u.acts||[]).filter(function(x){return x!==s;}); if(cal.overrides) delete cal.overrides[i+':'+s]; unlinkUnit(cal,i,s); });
+  normJoins(cal);
+  cal.done=(cal.done||[]).filter(function(x){ return !us.some(function(i){return x.k===i+':'+s;}); });
+}
+// 插入一節課：這天（含）之後已經固定日期的課堂活動、預習繳交、準備事項都往後移一節（魔王挑戰不動）
+function shiftAfter(cal,S,date,skipId){
+  var ss=(S.sessions||[]).filter(function(x){return x<S.boss;}), over=0;
+  var nx=function(v){ if(!isDate(v)||v<date) return v; var i=ss.indexOf(v); if(i<0) return v; if(i+1>=ss.length){ over++; return v; } return ss[i+1]; };
+  var o=cal.overrides||{}; Object.keys(o).forEach(function(k){ if(k==='boss') return; o[k]=nx(o[k]); });
+  (cal.lessons||[]).forEach(function(l){ if(l.id!==skipId) l.date=nx(l.date); });
+  (cal.notes||[]).forEach(function(n){ if(n.who==='student'||n.who==='teacher') n.date=nx(n.date); });
+  return over;
+}
+function recurFields(every,dw){
+  return '<div class="row"><label class="field"><span>重複</span><select id="ed_every">'+[['all','每週'],['even','雙數週'],['odd','單數週']].map(function(o){return '<option value="'+o[0]+'"'+(every===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label>'
+    +'<label class="field"><span>星期</span><select id="ed_dow">'+[1,2,3,4,5,6,0].map(function(n){return '<option value="'+n+'"'+(+dw===n?' selected':'')+'>星期'+WK[n]+'</option>';}).join('')+'</select></label></div>'
+    +'<p class="small muted" style="margin:0">週次依設定頁的「開學日」計算；放假日不會出現。不上的日子可以點那一天的標記單獨取消。</p>';
+}
+function doneFields(cal,keys){
+  var m={}; (cal.done||[]).forEach(function(x){ m[x.k]=x; });
+  var on=keys.length&&keys.every(function(k){return m[k];}), note=''; keys.forEach(function(k){ if(m[k]&&m[k].note&&!note) note=m[k].note; });
+  return '<div class="row"><label class="field chk"><input type="checkbox" id="ed_done"'+(on?' checked':'')+'><span>已完成</span></label><label class="field grow"><span>實際狀況（可留空，例如：改在第八節做）</span><input type="text" id="ed_dnote" maxlength="60" value="'+esc(note)+'"></label></div>';
+}
+var EVNAME={submit:'預習繳交',due:'線上作業截止',open:'線上作業開放',boss:'魔王挑戰',write:'交代預習'};
+function editorHTML(cal,S){
+  var ed=st.ed; if(!ed) return '';
+  var h='<div class="modal-bg" id="edBg"><form class="modal" id="edForm" role="dialog" aria-modal="true" aria-labelledby="edTitle">';
+  var btns=function(main,left){ return '<div class="btnrow"><span class="left">'+(left||'')+'</span><button class="btn" type="button" id="ed_cancel">取消</button><button class="btn primary" type="submit">'+main+'</button></div>'; };
+  var dateF=function(d,lab){ return '<label class="field"><span>'+(lab||'日期')+'</span><input type="date" id="ed_date" value="'+esc(d||'')+'"></label>'; };
+  if(ed.mode==='new'){
+    var t=ed.type||'mark';
+    h+='<h3 id="edTitle">'+mdw(ed.date)+' 新增</h3>';
+    h+='<label class="field"><span>類型</span><select id="ed_type">'+[['lesson','課堂活動（佔一節，後面的進度自動順延）'],['mark','不佔課的標記（學生看得到，例如：第八節）'],['recur','重複標記（例如：雙數週星期四 第八節）'],['student','學生帶（學生看得到）'],['teacher','老師備（只有老師看得到）']].map(function(o){return '<option value="'+o[0]+'"'+(t===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></label>';
+    h+='<label class="field"><span>內容</span><input type="text" id="ed_text" maxlength="60" value="'+esc(ed.text||'')+'" placeholder="'+(t==='lesson'?'例如：第二次段考試卷檢討':(t==='mark'||t==='recur')?'例如：第八節':'例如：帶色鉛筆')+'"></label>';
+    if(t==='recur') h+=recurFields(ed.every||'even',ed.dow!=null?ed.dow:dow(ed.date));
+    else h+=dateF(ed.date);
+    if(t==='lesson') h+='<label class="field chk"><input type="checkbox" id="ed_shift" checked><span>這天（含）之後排好的課都往後延一節</span></label>';
+    h+=btns('新增');
+  } else if(ed.mode==='rule'){
+    var rc=findRecur(cal,ed.id); if(!rc){ st.ed=null; return ''; }
+    h+='<h3 id="edTitle">修改重複標記</h3>';
+    h+='<label class="field"><span>內容</span><input type="text" id="ed_text" maxlength="60" value="'+esc(rc.text)+'"></label>'+recurFields(rc.every||'all',rc.dow);
+    if((rc.skip||[]).length) h+='<div class="field"><span>已取消的日期（按 ↺ 恢復）</span><div class="mlist">'+rc.skip.slice().sort().map(function(d){return '<span class="actchip">'+mdw(d)+'<button type="button" data-unskip="'+d+'" aria-label="恢復 '+md(d)+'">↺</button></span>';}).join('')+'</div></div>';
+    h+=btns('儲存','<button class="btn danger" type="button" id="ed_rdel">刪除整個重複標記</button>');
+  } else {
+    var e=findEv(S,ed.keys); if(!e){ st.ed=null; return ''; }
+    var ov=cal.overrides||{}, pin=e.keys.some(function(k){return ov[k]!=null;});
+    var autoB=pin?'<button class="btn" type="button" id="ed_auto">回到自動排程</button>':'';
+    if(e.kind==='class'){
+      var s=e.step, us=e.units||[e.unit];
+      h+='<h3 id="edTitle">'+esc(e.text)+'</h3>';
+      h+='<div class="row">'+dateF(e.date)+(STEPFIX[s]?'':'<label class="field grow"><span>活動名稱</span><input type="text" id="ed_name" maxlength="40" value="'+esc(s)+'"></label>')+'</div>';
+      h+=doneFields(cal,e.keys);
+      if(us.length>1) h+='<div class="field"><span>一起上的單元（按 ✕ 拆開，拆出來的單元會另排一節）</span><div class="mlist">'+us.map(function(u){return '<span class="actchip">'+esc(cal.units[u].code)+'<button type="button" data-edsplit="'+u+'" aria-label="把 '+esc(cal.units[u].code)+' 拆開">✕</button></span>';}).join('')+'</div></div>';
+      var cand=(cal.units||[]).map(function(u,i){return i;}).filter(function(i){return us.indexOf(i)<0&&stepsOf(cal.units[i]).indexOf(s)>=0;});
+      if(cand.length) h+='<div class="field"><span>把其他單元的「'+esc(lbl(s))+'」併進這一節</span><div class="mlist">'+cand.map(function(i){return '<button type="button" class="btn" data-edjoin="'+i+'">＋ '+esc(cal.units[i].code)+'</button>';}).join('')+'</div></div>';
+      h+=btns('儲存',(STEPFIX[s]?'':'<button class="btn danger" type="button" id="ed_del">刪除這個活動</button>')+autoB);
+    } else if(e.kind==='fixed'){
+      var isK=e.keys[0]==='kickoff';
+      h+='<h3 id="edTitle">'+esc(e.text)+'</h3><p class="small muted" style="margin:0">課堂活動，佔一節；後面的進度會自動避開這一節。</p>';
+      h+='<div class="row">'+dateF(e.date)+'<label class="field grow"><span>名稱</span><input type="text" id="ed_name" maxlength="40" value="'+esc(e.text)+'"></label></div>';
+      h+=doneFields(cal,e.keys);
+      h+=btns('儲存','<button class="btn danger" type="button" id="ed_del">刪除</button>'+(isK?autoB:''));
+    } else if(e.kind==='custom'&&e.recur){
+      var rc2=findRecur(cal,e.recur), evn=rc2?({all:'每週',even:'雙數週',odd:'單數週'})[rc2.every||'all']:'';
+      h+='<h3 id="edTitle">'+mdw(e.date)+' '+esc(e.text)+'</h3><p class="small muted" style="margin:0">重複標記（'+evn+'星期'+(rc2?WK[+rc2.dow]:'')+'），不佔課。</p>';
+      h+='<label class="field"><span>這一天的內容</span><input type="text" id="ed_text" maxlength="60" value="'+esc(e.text)+'"></label>';
+      h+=btns('儲存這一天','<button class="btn danger" type="button" id="ed_skip">這一天取消</button><button class="btn" type="button" id="ed_rule">修改重複規則</button>');
+    } else if(e.kind==='custom'){
+      h+='<h3 id="edTitle">'+esc(e.text)+'</h3><p class="small muted" style="margin:0">不佔課的標記，學生看得到。</p>';
+      h+='<div class="row">'+dateF(e.date)+'<label class="field grow"><span>內容</span><input type="text" id="ed_text" maxlength="60" value="'+esc(e.text)+'"></label></div>';
+      h+=doneFields(cal,e.keys);
+      h+=btns('儲存','<button class="btn danger" type="button" id="ed_del">刪除</button>');
+    } else if(e.kind==='note'){
+      h+='<h3 id="edTitle">準備事項（不佔課）</h3>';
+      h+='<div class="row">'+dateF(e.date)+'<label class="field grow"><span>內容</span><input type="text" id="ed_text" maxlength="60" value="'+esc(e.text)+'"></label></div>';
+      h+='<label class="field"><span>誰要準備</span><select id="ed_who"><option value="student"'+(e.who==='student'?' selected':'')+'>學生帶（學生看得到）</option><option value="teacher"'+(e.who!=='student'?' selected':'')+'>老師備（只有老師看得到）</option><option value="mark">改成不佔課的標記（學生看得到）</option></select></label>';
+      h+=btns('儲存','<button class="btn danger" type="button" id="ed_del">刪除</button>');
+    } else {
+      h+='<h3 id="edTitle">'+esc(e.text)+'</h3><p class="small muted" style="margin:0">'+(EVNAME[e.kind]||'')+'</p>';
+      h+=dateF(e.date,'改到哪一天');
+      if(e.kind==='boss') h+=doneFields(cal,e.keys);
+      h+=btns('儲存',autoB);
+    }
+  }
+  return h+'</form></div>';
+}
+function bindEditor(cal,S){
+  var f=$('edForm'); if(!f) return;
+  var ed=st.ed, close=function(){ st.ed=null; render(); };
+  var done=function(msg){ st.ed=null; render(); toast(msg||'已更新，記得按「儲存並發布」'); };
+  var val=function(id){ var el=$(id); return el?el.value.trim():''; };
+  var c=$('ed_cancel'); if(c) c.onclick=close;
+  $('edBg').addEventListener('mousedown',function(ev){ if(ev.target.id==='edBg') close(); });
+  var ty=$('ed_type'); if(ty) ty.onchange=function(){ ed.type=ty.value; ed.text=val('ed_text'); var dd=$('ed_date'); if(dd&&isDate(dd.value)) ed.date=dd.value; render(); };
+  var first=f.querySelector('input[type=text]'); if(first&&ed.mode==='new') first.focus();
+  var e=ed.mode==='ev'?findEv(S,ed.keys):null;
+  f.addEventListener('submit',function(ev){ ev.preventDefault();
+    if(ed.mode==='new'){
+      var t=ed.type||'mark', tx=val('ed_text'), d=val('ed_date')||ed.date;
+      if(!tx){ toast('請填內容'); return; }
+      if(t!=='recur'&&!isDate(d)){ toast('請選日期'); return; }
+      pushUndo(cal);
+      if(t==='lesson'){ var nid=newId(), over=0; if($('ed_shift')&&$('ed_shift').checked) over=shiftAfter(cal,S,d,nid); (cal.lessons=cal.lessons||[]).push({id:nid,date:d,name:tx.replace(/:/g,'：'),w:1});
+        if(over) return done('已插入；有 '+over+' 個活動已經在魔王挑戰前最後一節，沒辦法再往後延，請看排程提醒'); return done('已插入，之後的課往後延一節；記得按「儲存並發布」'); }
+      else if(t==='recur') (cal.recur=cal.recur||[]).push({id:newId(),text:tx,every:$('ed_every').value,dow:+$('ed_dow').value,skip:[],alt:[]});
+      else (cal.notes=cal.notes||[]).push({id:newId(),date:d,text:tx,who:t});
+      return done('已新增，記得按「儲存並發布」');
+    }
+    if(ed.mode==='rule'){
+      var rc=findRecur(cal,ed.id); if(!rc) return close(); var tx2=val('ed_text'); if(!tx2){ toast('請填內容'); return; }
+      pushUndo(cal); rc.text=tx2; rc.every=$('ed_every').value; rc.dow=+$('ed_dow').value; return done();
+    }
+    if(!e) return close();
+    var d2=$('ed_date')?$('ed_date').value:e.date; if(!isDate(d2)){ toast('請選日期'); return; }
+    pushUndo(cal);
+    var keys=resolveKeys(cal,e.keys);
+    if(e.kind==='class'){
+      var s=e.step, us=e.units||[e.unit], nn=val('ed_name').replace(/:/g,'：');
+      if($('ed_name')&&nn&&nn!==s){ if(STEPFIX[nn]||nn==='預習'){ st.undo.pop(); toast('這個名稱已經有其他用途，請換一個'); return; } renameAct(cal,us,s,nn); s=nn; keys=us.map(function(i){return i+':'+s;}); }
+      if(d2!==e.date) moveKeys(cal,keys,d2);
+    } else if(e.kind==='fixed'){
+      var nm=val('ed_name').replace(/:/g,'：');
+      if(keys[0]==='kickoff'){ if(nm) cal.kickoff=nm; if(d2!==e.date){ cal.overrides=cal.overrides||{}; cal.overrides.kickoff=d2; } }
+      else { var l=findLesson(cal,keys[0]); if(l){ if(nm) l.name=nm; l.date=d2; } keys=l?['lesson:'+l.id]:keys; }
+    } else if(e.kind==='custom'&&e.recur){
+      var p=keys[0].split(':'), rc3=findRecur(cal,p[1]);
+      if(rc3){ var tx3=val('ed_text'), alt=kvObj(rc3.alt); if(tx3&&tx3!==rc3.text) alt[p[2]]=tx3; else delete alt[p[2]]; rc3.alt=kvList(alt); }
+    } else if(e.kind==='custom'||e.kind==='note'){
+      var n=findNote(cal,keys[0]);
+      if(n){ var tx4=val('ed_text'); if(tx4) n.text=tx4; if($('ed_who')) n.who=$('ed_who').value; if(d2!==n.date){ if(isDate(n.end)) n.end=add(d2,diff(n.date,n.end)); n.date=d2; } }
+    } else if(d2!==e.date) moveKeys(cal,keys,d2);
+    if($('ed_done')) setDone(cal,keys,$('ed_done').checked,val('ed_dnote'));
+    done();
+  });
+  var del=$('ed_del'); if(del) del.onclick=function(){ if(!e) return close(); pushUndo(cal); var keys=resolveKeys(cal,e.keys);
+    if(e.kind==='class') deleteAct(cal,e.units||[e.unit],e.step);
+    else if(keys[0]==='kickoff') cal.kickoff='';
+    else if(keys[0].indexOf('lesson:')===0) cal.lessons=(cal.lessons||[]).filter(function(x){return 'lesson:'+x.id!==keys[0];});
+    else if(keys[0].indexOf('note:')===0) cal.notes=(cal.notes||[]).filter(function(x){return 'note:'+x.id!==keys[0];});
+    cal.done=(cal.done||[]).filter(function(x){return keys.indexOf(x.k)<0;});
+    done('已刪除，可按「復原上一步」'); };
+  var au=$('ed_auto'); if(au) au.onclick=function(){ if(!e) return close(); pushUndo(cal); e.keys.forEach(function(k){ if(cal.overrides) delete cal.overrides[k]; }); done('已回到自動排程'); };
+  var sk=$('ed_skip'); if(sk) sk.onclick=function(){ var p=e.keys[0].split(':'), rc=findRecur(cal,p[1]); if(!rc) return close(); pushUndo(cal); rc.skip=(rc.skip||[]).concat([p[2]]); done('已取消 '+mdw(p[2])+' 這一天'); };
+  var rl=$('ed_rule'); if(rl) rl.onclick=function(){ st.ed={mode:'rule',id:e.recur}; render(); };
+  var rd=$('ed_rdel'); if(rd) rd.onclick=function(){ pushUndo(cal); cal.recur=(cal.recur||[]).filter(function(x){return x.id!==ed.id;}); done('已刪除重複標記'); };
+  f.querySelectorAll('[data-unskip]').forEach(function(b){ b.onclick=function(){ var rc=findRecur(cal,ed.id); if(!rc) return; pushUndo(cal); rc.skip=(rc.skip||[]).filter(function(x){return x!==b.dataset.unskip;}); render(); }; });
+  f.querySelectorAll('[data-edsplit]').forEach(function(b){ b.onclick=function(){ var k=+b.dataset.edsplit; var ok=splitFrom(cal,S,k,e.step,e.date); done(ok?'已把 '+cal.units[k].code+' 拆開，另排了一節':'已把 '+cal.units[k].code+' 拆開；段考前沒有空堂，先留在 '+mdw(e.date)+'，請拖到其他日期或併進別的單元'); }; });
+  f.querySelectorAll('[data-edjoin]').forEach(function(b){ b.onclick=function(){ var k=+b.dataset.edjoin; joinTo(cal,S,e.step,e.units||[e.unit],[k],e.date,false); done(cal.units[k].code+' 已併進 '+mdw(e.date)+' 這一節'); }; });
+}
+
+/* ---------- drag to reschedule / merge (week calendar, teacher) ---------- */
+function mergeInfo(dragKeys,targetKeys){
+  var a=stepUnits(dragKeys), b=stepUnits(targetKeys);
+  if(!a||!b||a.s!==b.s) return null;
+  if(a.us.some(function(i){return b.us.indexOf(i)>=0;})) return null;
+  return {s:a.s,au:a.us,tu:b.us};
+}
+function bindDrag(cal,S){
   var v=$('view'); if(!v) return;
   var keysOf=function(el){ return (el.getAttribute('data-keys')||'').split('|').filter(Boolean); };
   v.querySelectorAll('.chip.drag').forEach(function(c){
     c.addEventListener('dragstart',function(e){ st.dragKeys=keysOf(c); try{e.dataTransfer.setData('text/plain',c.getAttribute('data-keys')); e.dataTransfer.effectAllowed='move';}catch(_){} c.classList.add('dragging'); });
-    c.addEventListener('dragend',function(){ c.classList.remove('dragging'); v.querySelectorAll('.dropok').forEach(function(z){z.classList.remove('dropok');}); });
-    c.addEventListener('click',function(e){ e.stopPropagation(); var k=keysOf(c);
-      if(k.length===1&&k[0].indexOf('note:')===0){ var n=(cal.notes||[]).find(function(x){return 'note:'+x.id===k[0];}); if(n){ st.pick=null; st.noteEd={id:n.id,date:n.date,text:n.text,who:n.who||'teacher'}; render(); var t=$('ne_text'); if(t) t.focus(); return; } }
-      st.pick=(st.pick&&st.pick.join('|')===k.join('|'))?null:k; render(); });
+    c.addEventListener('dragend',function(){ c.classList.remove('dragging'); v.querySelectorAll('.dropok,.mergeok').forEach(function(z){z.classList.remove('dropok');z.classList.remove('mergeok');}); });
+    c.addEventListener('click',function(e){ e.stopPropagation(); st.pick=null; st.ed={mode:'ev',keys:keysOf(c)}; render(); });
     c.addEventListener('keydown',function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); c.click(); } });
+    if(c.hasAttribute('data-step')){
+      c.addEventListener('dragover',function(e){ if(!mergeInfo(st.dragKeys,keysOf(c))) return; e.preventDefault(); e.stopPropagation(); try{e.dataTransfer.dropEffect='move';}catch(_){} c.classList.add('mergeok'); });
+      c.addEventListener('dragleave',function(){ c.classList.remove('mergeok'); });
+      c.addEventListener('drop',function(e){ var info=mergeInfo(st.dragKeys,keysOf(c)); if(!info) return; e.preventDefault(); e.stopPropagation(); st.dragKeys=null;
+        var z=c.closest('[data-date]'), date=z&&z.getAttribute('data-date'); if(!isDate(date)) return;
+        var mem=joinTo(cal,S,info.s,info.tu,info.au,date,true); render();
+        toast(mem.map(function(i){return cal.units[i].code;}).join('、')+' 的'+lbl(info.s)+'已合併到 '+mdw(date)+'，記得按「儲存並發布」'); });
+    }
   });
   v.querySelectorAll('[data-date]').forEach(function(z){
     z.addEventListener('dragover',function(e){ e.preventDefault(); try{e.dataTransfer.dropEffect='move';}catch(_){} z.classList.add('dropok'); });
     z.addEventListener('dragleave',function(e){ if(!z.contains(e.relatedTarget)) z.classList.remove('dropok'); });
     z.addEventListener('drop',function(e){ e.preventDefault(); e.stopPropagation(); var k=st.dragKeys; if(!k){ try{ k=(e.dataTransfer.getData('text/plain')||'').split('|').filter(Boolean);}catch(_){} } st.dragKeys=null; moveTo(cal,k,z.getAttribute('data-date')); });
-    z.addEventListener('click',function(){ if(st.pick) moveTo(cal,st.pick,z.getAttribute('data-date')); });
   });
-  var u=$('undoMove'); if(u) u.onclick=function(){ if(!st.undo||!st.undo.length) return; var x=JSON.parse(st.undo.pop()); cal.overrides=x.o||{}; cal.notes=x.n||[]; st.pick=null; st.noteEd=null; render(); toast('已復原'); };
-  v.querySelectorAll('[data-addnote]').forEach(function(b){ b.addEventListener('click',function(e){ e.stopPropagation(); st.pick=null; st.noteEd={date:b.dataset.addnote,text:'',who:'student'}; render(); var t=$('ne_text'); if(t) t.focus(); }); b.setAttribute('draggable','false'); });
-  bindNoteEditor(cal);
+  var u=$('undoMove'); if(u) u.onclick=function(){ undoLast(cal); };
+  v.querySelectorAll('[data-addnote]').forEach(function(b){ b.addEventListener('click',function(e){ e.stopPropagation(); st.pick=null; st.ed={mode:'new',date:b.dataset.addnote,type:'mark',text:''}; render(); }); b.setAttribute('draggable','false'); });
+  bindEditor(cal,S);
 }
-document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&st.pick){ st.pick=null; render(); } });
+
+document.addEventListener('keydown',function(e){ if(e.key!=='Escape') return; if(st.ed){ st.ed=null; render(); } else if(st.pick){ st.pick=null; render(); } });
 
 /* ---------- binding ---------- */
 function $(id){return document.getElementById(id);}
@@ -1063,7 +1332,7 @@ function bindView(tab,cal,S){
     var dn=$('delNo'); if(dn) dn.onclick=function(){st.confirmDel=false;render();};
     var dy=$('delYes'); if(dy) dy.onclick=deleteCal;
   }
-  if(tab==='week'&&st.teacher&&st.mode==='app') bindDrag(cal);
+  if(tab==='week'&&st.teacher&&st.mode==='app') bindDrag(cal,S);
   if(tab==='adjust'){
     v.querySelectorAll('[data-ov]').forEach(function(el){el.onchange=function(){cal.overrides=cal.overrides||{}; if(el.value) cal.overrides[el.dataset.ov]=el.value; else delete cal.overrides[el.dataset.ov]; render();};});
     v.querySelectorAll('[data-ovr]').forEach(function(el){el.onclick=function(){delete cal.overrides[el.dataset.ovr];render();};});
